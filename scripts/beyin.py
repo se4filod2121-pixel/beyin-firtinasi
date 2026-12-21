@@ -84,7 +84,7 @@ def aile_adi(model):
 def openrouter_sor(model, mesajlar):
     c = istek(
         "https://openrouter.ai/api/v1/chat/completions",
-        {"model": model, "messages": mesajlar, "max_tokens": 3000, "reasoning": {"effort": "low"}},
+        {"model": model, "messages": mesajlar},
         {"Authorization": f"Bearer {OR_KEY}", "Content-Type": "application/json",
          "X-Title": "beyin-firtinasi"},
     )
@@ -97,7 +97,7 @@ def openrouter_sor(model, mesajlar):
 def gemini_sor(mesajlar):
     metin = "\n\n".join(m["content"] for m in mesajlar)
     c = istek(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",
         {"contents": [{"parts": [{"text": metin}]}]},
         {"x-goog-api-key": GEMINI_KEY, "Content-Type": "application/json"},
     )
