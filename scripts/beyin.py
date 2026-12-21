@@ -21,6 +21,9 @@ MAKS = int(os.environ.get("MODEL_SAYISI") or "5")
 OR_KEY = (os.environ.get("OPENROUTER_API_KEY") or "").strip()
 GEMINI_KEY = (os.environ.get("GEMINI_API_KEY") or "").strip()
 GROQ_KEY = (os.environ.get("GROQ_API_KEY") or "").strip()
+ZAMAN_ASIMI = 120  # tek bir cevap için en fazla bekleme (saniye)
+TOPLAM_SURE = 12 * 60  # bütün iş için en fazla süre (saniye)
+BASLANGIC = time.time()
 
 # Her aileden en fazla bir ücretsiz model seçilir, bu sırayla.
 AILELER = ["deepseek", "qwen", "llama", "gemma", "glm", "gpt-oss", "mistral", "nemotron", "kimi"]
@@ -37,7 +40,7 @@ def istek(url, veri, basliklar, deneme=2):
     for i in range(deneme):
         req = urllib.request.Request(url, data=govde, headers=basliklar, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=180) as r:
+            with urllib.request.urlopen(req, timeout=ZAMAN_ASIMI) as r:
                 return json.loads(r.read().decode())
         except urllib.error.HTTPError as e:
             mesaj = e.read().decode(errors="replace")[:300]
@@ -81,7 +84,7 @@ def aile_adi(model):
 def openrouter_sor(model, mesajlar):
     c = istek(
         "https://openrouter.ai/api/v1/chat/completions",
-        {"model": model, "messages": mesajlar},
+        {"model": model, "messages": mesajlar, "max_tokens": 3000, "reasoning": {"effort": "low"}},
         {"Authorization": f"Bearer {OR_KEY}", "Content-Type": "application/json",
          "X-Title": "beyin-firtinasi"},
     )
@@ -126,15 +129,25 @@ def main():
         ozet.append(f"## Bağlam\n\n{BAGLAM}\n")
     sonuc = {"soru": SORU, "baglam": BAGLAM, "zaman": an, "cevaplar": [], "denemeler": []}
 
+    def kaydet():
+        (klasor / "cevaplar.json").write_text(json.dumps(sonuc, ensure_ascii=False, indent=2))
+        (klasor / "cevaplar.md").write_text("".join(ozet))
+
     def ekle(ad, cevap):
         sonuc["cevaplar"].append({"model": ad, "durum": "ok", "cevap": cevap})
         ozet.append(f"\n---\n\n## {ad}\n\n{cevap}\n")
+        kaydet()
+
+    kaydet()
 
     # OpenRouter: MAKS farklı aileden cevap gelene kadar dene (günlük 50 istek sınırını korumak için en fazla 14 deneme)
     alinan_aileler = set()
     deneme = 0
     for model in ucretsiz_modeller():
         if len(alinan_aileler) >= MAKS or deneme >= 14:
+            break
+        if time.time() - BASLANGIC > TOPLAM_SURE:
+            print("Süre doldu, eldeki cevaplarla bitiriliyor.", flush=True)
             break
         if model != "openrouter/free" and aile_adi(model) in alinan_aileler:
             continue
@@ -151,6 +164,7 @@ def main():
             print(f"   ok ({gercek}), {len(cevap)} karakter", flush=True)
         except Exception as e:
             sonuc["denemeler"].append({"model": model, "hata": str(e)[:300]})
+            kaydet()
             print(f"   hata: {str(e)[:150]}", flush=True)
         time.sleep(4)
 

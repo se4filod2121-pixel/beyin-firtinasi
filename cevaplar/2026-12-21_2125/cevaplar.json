@@ -1,0 +1,28 @@
+{
+  "soru": "test",
+  "baglam": "",
+  "zaman": "2026-12-21_2125",
+  "cevaplar": [
+    {
+      "model": "deepseek/x:free",
+      "durum": "ok",
+      "cevap": "cevap deepseek/x:free"
+    },
+    {
+      "model": "qwen/b:free",
+      "durum": "ok",
+      "cevap": "cevap qwen/b:free"
+    },
+    {
+      "model": "google/gemma:free",
+      "durum": "ok",
+      "cevap": "cevap google/gemma:free"
+    }
+  ],
+  "denemeler": [
+    {
+      "model": "qwen/a:free",
+      "hata": "429"
+    }
+  ]
+}

@@ -21,13 +21,15 @@ permissions:
 jobs:
   sor:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Modellere sor
+        timeout-minutes: 16
+        continue-on-error: true
         env:
           SORU: ${{ inputs.soru }}
           BAGLAM: ${{ inputs.baglam }}
@@ -37,13 +39,16 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: python scripts/beyin.py
       - name: Cevapları kaydet
+        if: always()
         run: |
           git config user.name "beyin-bot"
           git config user.email "beyin-bot@users.noreply.github.com"
           git add cevaplar
           git commit -m "Beyin fırtınası cevapları" || echo "Değişiklik yok"
+          git pull --rebase -q || true
           git push
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: cevaplar
           path: cevaplar
