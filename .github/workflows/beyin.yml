@@ -1,0 +1,49 @@
+name: Beyin fırtınası
+
+on:
+  workflow_dispatch:
+    inputs:
+      soru:
+        description: "Yapay zekâlara sorulacak soru"
+        required: true
+      baglam:
+        description: "Kısıtlar / bağlam (isteğe bağlı)"
+        required: false
+        default: ""
+      model_sayisi:
+        description: "Kaç ücretsiz model (OpenRouter)"
+        required: false
+        default: "5"
+
+permissions:
+  contents: write
+
+jobs:
+  sor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Modellere sor
+        env:
+          SORU: ${{ inputs.soru }}
+          BAGLAM: ${{ inputs.baglam }}
+          MODEL_SAYISI: ${{ inputs.model_sayisi }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: python scripts/beyin.py
+      - name: Cevapları kaydet
+        run: |
+          git config user.name "beyin-bot"
+          git config user.email "beyin-bot@users.noreply.github.com"
+          git add cevaplar
+          git commit -m "Beyin fırtınası cevapları" || echo "Değişiklik yok"
+          git push
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cevaplar
+          path: cevaplar
