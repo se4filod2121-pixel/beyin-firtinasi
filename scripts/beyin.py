@@ -32,7 +32,7 @@ SISTEM = (
 )
 
 
-def istek(url, veri, basliklar, deneme=3):
+def istek(url, veri, basliklar, deneme=2):
     govde = json.dumps(veri).encode()
     for i in range(deneme):
         req = urllib.request.Request(url, data=govde, headers=basliklar, method="POST")
@@ -42,29 +42,40 @@ def istek(url, veri, basliklar, deneme=3):
         except urllib.error.HTTPError as e:
             mesaj = e.read().decode(errors="replace")[:300]
             if e.code in (429, 502, 503) and i < deneme - 1:
-                time.sleep(20 * (i + 1))
+                time.sleep(30)
                 continue
             raise RuntimeError(f"HTTP {e.code}: {mesaj}")
     raise RuntimeError("cevap alınamadı")
 
 
+ATLA = ["rerank", "toolcall", "decider", "embed", "guard", "1.7b", "nano", "lite", "omni"]
+
+
 def ucretsiz_modeller():
+    """Denenecek ücretsiz modeller: önce sevilen aileler, sonra diğerleri, en sonda OpenRouter'ın ücretsiz yönlendiricisi."""
     req = urllib.request.Request("https://openrouter.ai/api/v1/models")
     with urllib.request.urlopen(req, timeout=60) as r:
         veri = json.loads(r.read().decode())["data"]
     ucretsiz = [m["id"] for m in veri if m["id"].endswith(":free")]
-    secilen = []
+    ucretsiz = [m for m in ucretsiz if not any(a in m.lower() for a in ATLA)]
+    print("Ücretsiz modeller:", ", ".join(ucretsiz) or "yok", flush=True)
+
+    def sayi(s):
+        return [int(x) for x in re.findall(r"\d+", s)] or [0]
+
+    sirali = []
     for aile in AILELER:
-        adaylar = [m for m in ucretsiz if aile in m.lower()]
-        if adaylar:
-            # En büyük/yeni olanı kabaca seç: isimde en yüksek sayı
-            adaylar.sort(key=lambda s: [int(x) for x in re.findall(r"\d+", s)] or [0], reverse=True)
-            secilen.append(adaylar[0])
-        if len(secilen) >= MAKS:
-            break
-    if not secilen:
-        secilen = ["openrouter/free"]
-    return secilen
+        sirali += sorted([m for m in ucretsiz if aile in m.lower() and m not in sirali], key=sayi, reverse=True)
+    sirali += [m for m in ucretsiz if m not in sirali]
+    sirali += ["openrouter/free", "openrouter/free", "openrouter/free"]
+    return sirali
+
+
+def aile_adi(model):
+    for aile in AILELER:
+        if aile in model.lower():
+            return aile
+    return model.split("/")[0]
 
 
 def openrouter_sor(model, mesajlar):
@@ -74,7 +85,10 @@ def openrouter_sor(model, mesajlar):
         {"Authorization": f"Bearer {OR_KEY}", "Content-Type": "application/json",
          "X-Title": "beyin-firtinasi"},
     )
-    return c["choices"][0]["message"]["content"]
+    metin = c["choices"][0]["message"]["content"] or ""
+    if not metin.strip():
+        raise RuntimeError("boş cevap")
+    return metin, c.get("model") or model
 
 
 def gemini_sor(mesajlar):
@@ -104,30 +118,52 @@ def main():
     kullanici = SORU + (f"\n\nBağlam:\n{BAGLAM}" if BAGLAM else "")
     mesajlar = [{"role": "system", "content": SISTEM}, {"role": "user", "content": kullanici}]
 
-    gorevler = [(m, lambda m=m: openrouter_sor(m, mesajlar)) for m in ucretsiz_modeller()]
-    if GEMINI_KEY:
-        gorevler.append(("google/gemini-2.5-flash (Gemini API)", lambda: gemini_sor(mesajlar)))
-    if GROQ_KEY:
-        gorevler.append(("groq/llama-3.3-70b", lambda: groq_sor(mesajlar)))
-
     an = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d_%H%M")
     klasor = pathlib.Path("cevaplar") / an
     klasor.mkdir(parents=True, exist_ok=True)
     ozet = [f"# Soru\n\n{SORU}\n"]
     if BAGLAM:
         ozet.append(f"## Bağlam\n\n{BAGLAM}\n")
-    sonuc = {"soru": SORU, "baglam": BAGLAM, "zaman": an, "cevaplar": []}
-    for ad, fn in gorevler:
+    sonuc = {"soru": SORU, "baglam": BAGLAM, "zaman": an, "cevaplar": [], "denemeler": []}
+
+    def ekle(ad, cevap):
+        sonuc["cevaplar"].append({"model": ad, "durum": "ok", "cevap": cevap})
+        ozet.append(f"\n---\n\n## {ad}\n\n{cevap}\n")
+
+    # OpenRouter: MAKS farklı aileden cevap gelene kadar dene (günlük 50 istek sınırını korumak için en fazla 14 deneme)
+    alinan_aileler = set()
+    deneme = 0
+    for model in ucretsiz_modeller():
+        if len(alinan_aileler) >= MAKS or deneme >= 14:
+            break
+        if model != "openrouter/free" and aile_adi(model) in alinan_aileler:
+            continue
+        deneme += 1
+        print(f"-> {model}", flush=True)
+        try:
+            cevap, gercek = openrouter_sor(model, mesajlar)
+            aile = aile_adi(gercek)
+            if aile in alinan_aileler:
+                print(f"   {gercek} zaten var, atlandı", flush=True)
+                continue
+            alinan_aileler.add(aile)
+            ekle(gercek, cevap.strip())
+            print(f"   ok ({gercek}), {len(cevap)} karakter", flush=True)
+        except Exception as e:
+            sonuc["denemeler"].append({"model": model, "hata": str(e)[:300]})
+            print(f"   hata: {str(e)[:150]}", flush=True)
+        time.sleep(4)
+
+    for ad, fn in ([("google/gemini (Gemini API)", lambda: gemini_sor(mesajlar))] if GEMINI_KEY else []) + \
+                  ([("groq/llama-3.3-70b", lambda: groq_sor(mesajlar))] if GROQ_KEY else []):
         print(f"-> {ad}", flush=True)
         try:
-            cevap = fn().strip()
-            durum = "ok"
-        except Exception as e:  # bir model düşerse diğerleri devam eder
-            cevap, durum = f"(hata: {e})", "hata"
-        print(f"   {durum}, {len(cevap)} karakter", flush=True)
-        sonuc["cevaplar"].append({"model": ad, "durum": durum, "cevap": cevap})
-        ozet.append(f"\n---\n\n## {ad}\n\n{cevap}\n")
-        time.sleep(4)  # ücretsiz dakika sınırına takılmamak için
+            ekle(ad, fn().strip())
+        except Exception as e:
+            sonuc["denemeler"].append({"model": ad, "hata": str(e)[:300]})
+
+    if not sonuc["cevaplar"]:
+        print("Hiçbir modelden cevap alınamadı.", flush=True)
     (klasor / "cevaplar.json").write_text(json.dumps(sonuc, ensure_ascii=False, indent=2))
     (klasor / "cevaplar.md").write_text("".join(ozet))
     print(f"Kaydedildi: {klasor}")
